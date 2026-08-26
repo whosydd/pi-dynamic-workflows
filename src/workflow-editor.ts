@@ -42,6 +42,22 @@ export function endsWithTrigger(textBeforeCursor: string, triggerWord = DEFAULT_
   return triggerRegex(triggerWord, "iu", true).test(textBeforeCursor);
 }
 
+/**
+ * Zero-based `[start, end)` spans of every occurrence of the trigger word in
+ * `text`, using the same token-boundary rules as {@link hasTrigger}. The
+ * default `workflow` trigger also matches its plural `workflows`. Invalid or
+ * absent trigger words resolve to the default; returns an empty array when no
+ * bounded occurrence is found.
+ */
+export function triggerMatchRanges(text: string, triggerWord = DEFAULT_KEYWORD_TRIGGER_WORD): Array<[number, number]> {
+  const re = triggerRegex(triggerWord, "giu");
+  const ranges: Array<[number, number]> = [];
+  for (const match of text.matchAll(re)) {
+    ranges.push([match.index, match.index + match[0].length]);
+  }
+  return ranges;
+}
+
 /** Shared, mutable view of whether "workflows mode" is currently armed. */
 export interface WorkflowModeState {
   active: boolean;

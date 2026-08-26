@@ -65,7 +65,8 @@
   ],
   "pi": {
     "extensions": [
-      "dist/pi-extension.js"
+      "dist/pi-extension.js",
+      "extensions/rainbow.ts"
     ],
     "skills": [
       "skills/workflow-authoring",

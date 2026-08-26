@@ -151,6 +151,7 @@ export {
   installWorkflowKeywordArming,
   registerWorkflowProgressCommands,
   registerWorkflowTriggerCommand,
+  triggerMatchRanges,
   type WorkflowModeState,
 } from "./workflow-editor.js";
 export type { ManagedRun, WorkflowManagerOptions } from "./workflow-manager.js";

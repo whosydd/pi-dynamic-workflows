@@ -249,6 +249,46 @@ describe("endsWithTrigger", () => {
   });
 });
 
+describe("triggerMatchRanges", () => {
+  it("returns every bounded occurrence with plural support for the default trigger", async () => {
+    const { triggerMatchRanges } = await load();
+    assert.deepEqual(triggerMatchRanges("workflow and workflows"), [
+      [0, 8],
+      [13, 22],
+    ]);
+  });
+
+  it("respects token boundaries — no matches inside identifiers, paths, or slash commands", async () => {
+    const { triggerMatchRanges } = await load();
+    assert.deepEqual(triggerMatchRanges("myworkflow /workflows src/workflow workflow_name"), []);
+    assert.deepEqual(triggerMatchRanges("run a workflow"), [[6, 14]]);
+  });
+
+  it("returns an empty array for empty text or absent trigger", async () => {
+    const { triggerMatchRanges } = await load();
+    assert.deepEqual(triggerMatchRanges(""), []);
+    assert.deepEqual(triggerMatchRanges("hello world"), []);
+  });
+
+  it("uses a custom trigger word exactly (no implicit plural)", async () => {
+    const { triggerMatchRanges } = await load();
+    assert.deepEqual(triggerMatchRanges("run pi-workflow, then pi-workflows", "pi-workflow"), [[4, 15]]);
+  });
+
+  it("escapes regex characters in custom trigger words", async () => {
+    const { triggerMatchRanges } = await load();
+    assert.deepEqual(triggerMatchRanges("run pi.workflow, not pixworkflow", "pi.workflow"), [[4, 15]]);
+  });
+
+  it("matches case-insensitively", async () => {
+    const { triggerMatchRanges } = await load();
+    assert.deepEqual(triggerMatchRanges("WORKFLOW now workflow"), [
+      [0, 8],
+      [13, 21],
+    ]);
+  });
+});
+
 describe("buildArmedWorkflowPrompt", () => {
   it("includes the original text", async () => {
     const { buildArmedWorkflowPrompt } = await load();

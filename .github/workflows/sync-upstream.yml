@@ -1,0 +1,73 @@
+name: Sync upstream
+
+on:
+  schedule:
+    - cron: "0 0 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Rebase onto latest upstream release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/QuintinShaw/pi-dynamic-workflows.git
+
+          # Poll upstream for its latest published (non-prerelease, non-draft)
+          # release and rebase main onto it when it is newer than main. The fork
+          # keeps main as "upstream release + a few commits", so a rebase replays
+          # only those fork commits on top of the new release.
+          latest="$(gh api repos/QuintinShaw/pi-dynamic-workflows/releases/latest \
+            --jq '.tag_name' 2>/dev/null || true)"
+
+          if [ -z "$latest" ]; then
+            # Fallback: highest version-sorted v* tag on upstream.
+            latest="$(git ls-remote --tags upstream 'v*' \
+              | sed 's#.*refs/tags/##; s#\^{}##' \
+              | sort -V | tail -1)"
+          fi
+
+          if [ -z "$latest" ]; then
+            echo "no upstream release found"
+            exit 0
+          fi
+
+          echo "latest upstream release: $latest"
+          git fetch upstream "refs/tags/$latest:refs/tags/$latest"
+
+          # Peel annotated tags to the underlying commit for the ancestry check.
+          release_commit="$(git rev-parse "$latest^{}")"
+
+          if git merge-base --is-ancestor "$release_commit" HEAD; then
+            echo "main is already up to date with upstream release $latest"
+            exit 0
+          fi
+
+          echo "rebasing main onto upstream release $latest ($(git rev-parse --short "$release_commit"))"
+          git rebase "$release_commit"
+
+          # GITHUB_TOKEN cannot push changes under .github/workflows/, so drop any
+          # workflow-file changes the rebase introduced (upstream workflow updates
+          # are excluded from the automatic sync and must be merged manually). The
+          # fork's own workflow files stay exactly as they are on origin/main.
+          if ! git diff --quiet origin/main HEAD -- .github/workflows; then
+            echo "dropping upstream changes under .github/workflows (sync them manually)"
+            git diff --name-status origin/main HEAD -- .github/workflows
+            git checkout origin/main -- .github/workflows
+            git commit --no-edit -m "sync: keep fork workflow files, exclude upstream workflow changes"
+          fi
+
+          git push --force-with-lease origin HEAD:main
+          echo "main synced with upstream release $latest"

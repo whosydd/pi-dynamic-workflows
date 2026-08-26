@@ -99,6 +99,11 @@ function summarizeResult(result: unknown, maxChars: number = DEFAULT_DELIVERED_M
   return `${kept}\n…(truncated ${formatBytes(droppedBytes)})`;
 }
 
+function renderSeparator(theme: Theme, width?: number): string {
+  const w = typeof width === "number" && Number.isFinite(width) ? Math.max(0, Math.floor(width)) : 200;
+  return theme.fg("dim", "─".repeat(w));
+}
+
 function fitLine(line: string, width?: number): string {
   if (typeof width !== "number" || !Number.isFinite(width)) return line;
   const maxWidth = Math.max(0, Math.floor(width));
@@ -1000,7 +1005,9 @@ export function renderPanel(manager: WorkflowManager, theme: Theme, width?: numb
       ? `  /workflows — open navigator (${finished} finished kept in history)`
       : "  /workflows — open navigator",
   );
-  return [theme.bold(`Workflows running (${active.length}):`), ...rows, hint].map((line) => fitLine(line, width));
+  return [theme.bold(`Workflows running (${active.length}):`), ...rows, hint, renderSeparator(theme, width)].map(
+    (line) => fitLine(line, width),
+  );
 }
 
 // ─── Detailed mode: live token rate ────────────────────────────────────────────
@@ -1161,6 +1168,7 @@ export function renderPanelDetailed(
         : "  /workflows — open navigator",
     ),
   );
+  out.push(renderSeparator(theme, width));
   return out.map((line) => fitLine(line, width));
 }
 
@@ -1198,9 +1206,13 @@ export function installTaskPanel(
   ui.setWidget(
     "workflow-tasks",
     (tui: TUI, theme: Theme) => {
-      const onEvent = () => tui.requestRender();
+      const onEvent = () => {
+        tui.requestRender();
+      };
       for (const ev of RUN_EVENTS) manager.on(ev, onEvent);
-      const onRunEnd = ({ runId }: { runId: string }) => clearTokenSamples(runId);
+      const onRunEnd = ({ runId }: { runId: string }) => {
+        clearTokenSamples(runId);
+      };
       for (const ev of RUN_END_EVENTS) manager.on(ev, onRunEnd);
       // In detailed mode, force a redraw every 2s while a run is active so the
       // token/s rate keeps updating between sparse token events — and decays to 0

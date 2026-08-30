@@ -36,6 +36,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
+          registry-url: https://registry.npmjs.org
       - run: npm ci
 
       - name: Verify tag matches package.json version
@@ -51,9 +52,9 @@ jobs:
         run: npm run build
 
       - name: Publish to npm
-        run: |
-          npm i -g npm@latest
-          npm publish --ignore-scripts --provenance --access public
+        run: npm publish --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   github-release:
     needs: publish-npm

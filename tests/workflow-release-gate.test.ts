@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
 import packageJson from "../package.json" with { type: "json" };
 import { WORKFLOW_AUTHORING_COVERAGE } from "../src/workflow-authoring-coverage.js";
@@ -22,10 +22,18 @@ test("npm pack parsing keeps only valid publishable file paths", () => {
   assert.deepEqual(parseNpmPackFilePaths(JSON.stringify({ files: [] })), []);
 });
 
-test("the published Pi extension is a compiled JavaScript entrypoint", async () => {
+test("the declared Pi extensions are source entrypoints present in the package", async () => {
   const [extensionPath] = packageJson.pi.extensions;
-  assert.match(extensionPath, /^dist\/.+\.js$/);
-  assert.ok(publishableFiles().includes(extensionPath));
+  // Upstream points pi.extensions at dist/pi-extension.js (tsc output produced on
+  // npm publish). This fork is distributed through git installs, where dist/ is
+  // never tracked and pi only loads extension files that actually exist, so the
+  // manifest references source files (extensions/workflow.ts stub + the rainbow
+  // highlight) that pi compiles on load. The gate therefore checks each declared
+  // entry exists and its default factory is loadable.
+  assert.ok(existsSync(new URL(`../${extensionPath}`, import.meta.url)));
+  for (const declared of packageJson.pi.extensions) {
+    assert.ok(existsSync(new URL(`../${declared}`, import.meta.url)));
+  }
 
   const extension = await import(new URL(`../${extensionPath}`, import.meta.url).href);
   assert.equal(typeof extension.default, "function");

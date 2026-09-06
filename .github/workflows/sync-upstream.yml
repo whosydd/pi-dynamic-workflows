@@ -69,5 +69,33 @@ jobs:
             git commit --no-edit -m "sync: keep fork workflow files, exclude upstream workflow changes"
           fi
 
+          # Upstream (v3.10.1+) points pi.extensions at dist/pi-extension.js, the
+          # tsc output produced on npm publish. This fork is distributed through
+          # git installs, where dist/ is never present and pi only lists extension
+          # files that actually exist, so point the workflow entry back at the
+          # source stub extensions/workflow.ts. The fork's own rainbow entry is
+          # kept; anything else upstream declares is kept as-is.
+          python3 - <<'PY'
+          import json
+
+          with open("package.json") as f:
+              pkg = json.load(f)
+          exts = pkg.get("pi", {}).get("extensions", [])
+          normalized = []
+          for ext in exts:
+              if ext.startswith("dist/"):
+                  ext = "extensions/workflow.ts"
+              if ext not in normalized:
+                  normalized.append(ext)
+          if normalized != exts:
+              pkg["pi"]["extensions"] = normalized
+              with open("package.json", "w") as f:
+                  json.dump(pkg, f, indent=2, ensure_ascii=False)
+                  f.write("\n")
+              git add package.json
+              git commit --no-edit -m "sync: keep source extension entries (workflow.ts + rainbow.ts) for git installs"
+              echo "normalized pi.extensions to $normalized"
+          PY
+
           git push --force-with-lease origin HEAD:main
           echo "main synced with upstream release $latest"

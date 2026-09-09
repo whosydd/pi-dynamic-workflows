@@ -12,6 +12,22 @@
  * The highlight is applied by post-processing the rendered lines — never by
  * mutating the editor's text — so cursor position, undo history, paste markers,
  * and autocomplete state are left untouched.
+ *
+ * Composition with other editor extensions:
+ * pi keeps a single editor slot per session and the app re-instantiates the
+ * editor on every `setEditorComponent()` call — last writer wins. A plain
+ * replacement therefore silently disables editor features contributed by other
+ * extensions (e.g. the memory extension's "MEMORY" label on the input box's
+ * top border). Following the wrap-previous pattern from pi's extension docs,
+ * this extension wraps the editor registered before it: all editing state
+ * (text, cursor, undo, history, autocomplete, app keybindings, working-status
+ * spinner) keeps living in the wrapped (inner) editor, and this class only
+ * re-renders its output. The app wires handlers (onSubmit/onChange/onEscape/
+ * action keys/border color/focus) onto the *wrapper* instance after the
+ * factory returns; they are mirrored down to the inner editor before every
+ * render/input pass. When no other editor extension is registered, a plain
+ * CustomEditor (matching the app's built-in) is used as the inner editor, so
+ * behavior is unchanged from a standalone install.
  */
 
 import { resolve } from "node:path";
@@ -21,7 +37,14 @@ import {
   type ExtensionContext,
   type KeybindingsManager,
 } from "@earendil-works/pi-coding-agent";
-import type { EditorTheme, TUI } from "@earendil-works/pi-tui";
+import type {
+  AutocompleteProvider,
+  EditorComponent,
+  EditorTheme,
+  TUI,
+  TuiMouseEvent,
+  TuiMouseEventResult,
+} from "@earendil-works/pi-tui";
 import {
   DEFAULT_KEYWORD_TRIGGER_WORD,
   loadWorkflowSettings,
@@ -45,6 +68,39 @@ interface HighlightConfig {
   enabled: boolean;
   word: string;
 }
+
+/**
+ * Dynamic per-session callbacks the app assigns onto the active editor
+ * instance in addition to the static EditorComponent surface — see
+ * `EditorComponent` in pi-tui and the wiring in the app's
+ * `setCustomEditorComponent()`.
+ */
+type EditorSurface = EditorComponent & {
+  embedWorkingStatus?: boolean;
+  focused?: boolean;
+  onEscape?: () => void;
+  onCtrlD?: () => void;
+  onPasteImage?: () => void;
+  onExtensionShortcut?: (data: string) => boolean;
+  actionHandlers?: Map<unknown, () => void>;
+  setWorkingStatusIndicator?: (indicator: unknown) => void;
+};
+
+/**
+ * App/TUI-assigned properties that must be mirrored onto the wrapped editor
+ * (focused is written by the TUI on focus changes; the rest are assigned by
+ * the app after the editor factory returns).
+ */
+const WRAPPED_KEYS = [
+  "onSubmit",
+  "onChange",
+  "onEscape",
+  "onCtrlD",
+  "onPasteImage",
+  "onExtensionShortcut",
+  "borderColor",
+  "focused",
+] as const;
 
 function readHighlightConfig(cwd: string): HighlightConfig {
   try {
@@ -85,11 +141,31 @@ class RainbowEditor extends CustomEditor {
   private frame = 0;
   private config: HighlightConfig;
   private readonly readConfig: () => HighlightConfig;
+  private readonly base: EditorSurface;
 
-  constructor(tui: TUI, theme: EditorTheme, keybindings: KeybindingsManager, readConfig: () => HighlightConfig) {
-    super(tui, theme, keybindings);
+  constructor(
+    tui: TUI,
+    theme: EditorTheme,
+    keybindings: KeybindingsManager,
+    base: EditorComponent,
+    readConfig: () => HighlightConfig,
+  ) {
+    // Mirror the wrapped editor's working-status mode: the app checks this
+    // wrapper's embedWorkingStatus to decide between a border spinner and a
+    // standalone working row, so it must agree with the editor that renders.
+    super(tui, theme, keybindings, {
+      embedWorkingStatus: (base as EditorSurface).embedWorkingStatus === true,
+    });
+    this.base = base;
     this.readConfig = readConfig;
     this.config = readConfig();
+    // Route the app's action-key handlers (clear, suspend, model switching,
+    // …) into the wrapped editor, which is the instance that dispatches
+    // CustomEditor.handleInput().
+    const actionHandlers = (base as EditorSurface).actionHandlers;
+    if (actionHandlers instanceof Map) {
+      this.actionHandlers = actionHandlers as typeof this.actionHandlers;
+    }
   }
 
   stopAnimation(): void {
@@ -100,7 +176,7 @@ class RainbowEditor extends CustomEditor {
   }
 
   private shouldHighlight(): boolean {
-    return this.config.enabled && triggerMatchRanges(this.getText(), this.config.word).length > 0;
+    return this.config.enabled && triggerMatchRanges(this.base.getText(), this.config.word).length > 0;
   }
 
   private startAnimation(): void {
@@ -111,8 +187,22 @@ class RainbowEditor extends CustomEditor {
     }, 60);
   }
 
+  /**
+   * Mirror the app-side wiring assigned to this wrapper (onSubmit/onChange/
+   * onEscape/onCtrlD/…/borderColor/focused) onto the wrapped editor before it
+   * renders or handles input.
+   */
+  private syncBase(): void {
+    const mine = this as unknown as Record<string, unknown>;
+    const base = this.base as unknown as Record<string, unknown>;
+    for (const key of WRAPPED_KEYS) {
+      if (mine[key] !== base[key]) base[key] = mine[key];
+    }
+  }
+
   handleInput(data: string): void {
-    super.handleInput(data);
+    this.syncBase();
+    this.base.handleInput(data);
     // Re-read so a mid-session /workflows-trigger set <word> (or off/reset)
     // takes effect on the next keystroke.
     this.config = this.readConfig();
@@ -124,15 +214,21 @@ class RainbowEditor extends CustomEditor {
   }
 
   render(width: number): string[] {
-    const lines = super.render(width);
+    const lines = this.renderBase(width);
 
-    // Keyword trigger disabled → render the editor's plain output untouched.
+    // Keyword trigger disabled → render the wrapped editor's output untouched.
     if (!this.config.enabled) return lines;
 
     const cycle = this.frame % 20;
     const shinePos = cycle < 10 ? cycle : -1;
 
     return lines.map((line) => this.colorizeLine(line, shinePos));
+  }
+
+  /** Mirror wiring onto the wrapped editor, then render it. */
+  private renderBase(width: number): string[] {
+    this.syncBase();
+    return this.base.render(width);
   }
 
   /**
@@ -155,6 +251,56 @@ class RainbowEditor extends CustomEditor {
     }
     return colored;
   }
+
+  // ── Delegation to the wrapped editor ─────────────────────────────────────
+  // All editing state (text, cursor, undo, history, paste markers,
+  // autocomplete) lives in the wrapped editor; this wrapper never touches its
+  // own Editor state. Forward every stateful operation the app performs on
+  // the active editor instance.
+
+  override setText(text: string): void {
+    this.base.setText(text);
+  }
+
+  override getText(): string {
+    return this.base.getText();
+  }
+
+  override getExpandedText(): string {
+    return this.base.getExpandedText?.() ?? this.base.getText();
+  }
+
+  override addToHistory(text: string): void {
+    this.base.addToHistory?.(text);
+  }
+
+  override insertTextAtCursor(text: string): void {
+    this.base.insertTextAtCursor?.(text);
+  }
+
+  override setPaddingX(padding: number): void {
+    this.base.setPaddingX?.(padding);
+  }
+
+  override setAutocompleteMaxVisible(maxVisible: number): void {
+    this.base.setAutocompleteMaxVisible?.(maxVisible);
+  }
+
+  override setAutocompleteProvider(provider: AutocompleteProvider): void {
+    this.base.setAutocompleteProvider?.(provider);
+  }
+
+  override setWorkingStatusIndicator(indicator: unknown): void {
+    (this.base as EditorSurface).setWorkingStatusIndicator?.(indicator);
+  }
+
+  override invalidate(): void {
+    this.base.invalidate();
+  }
+
+  override handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    return this.base.handleMouse?.(event);
+  }
 }
 
 export default function extension(pi: ExtensionAPI) {
@@ -164,9 +310,16 @@ export default function extension(pi: ExtensionAPI) {
     const cwd = resolve(ctx.cwd || process.cwd());
     const readConfig = () => readHighlightConfig(cwd);
 
+    // Capture the editor configured by an earlier-registered extension (e.g.
+    // the memory extension's border-badge editor) so we wrap it instead of
+    // replacing it. Without a previous editor, fall back to a plain
+    // CustomEditor configured like the app's built-in one.
+    const previous = ctx.ui.getEditorComponent();
     ctx.ui.setEditorComponent((tui, theme, keybindings) => {
       editor?.stopAnimation();
-      editor = new RainbowEditor(tui, theme, keybindings, readConfig);
+      const base =
+        previous?.(tui, theme, keybindings) ?? new CustomEditor(tui, theme, keybindings, { embedWorkingStatus: true });
+      editor = new RainbowEditor(tui, theme, keybindings, base, readConfig);
       return editor;
     });
   });
